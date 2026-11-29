@@ -158,10 +158,16 @@ app = FastAPI(title="Yapcode", lifespan=lifespan,
 # of "*": a malicious web page in the user's browser can no longer read responses
 # from — or make non-simple cross-origin calls to — the backend it can reach at
 # localhost. See config.ALLOWED_ORIGINS / VC_ALLOWED_ORIGINS.
+# The LAN/any-port origin regex is applied ONLY when a token is configured
+# (network mode), where the token — not the Origin — is the boundary. In the
+# default tokenless loopback mode the Origin allowlist is the sole browser-side
+# CSRF boundary, so CORS is restricted to the exact localhost frontend origins
+# and the regex is dropped (mirrors config.origin_allowed, which guards the
+# browser-direct WS/SSE paths the same way).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.ALLOWED_ORIGINS,
-    allow_origin_regex=config.ALLOWED_ORIGIN_REGEX,
+    allow_origin_regex=(config.ALLOWED_ORIGIN_REGEX if config.AUTH_TOKEN else None),
     allow_methods=["*"],
     allow_headers=["*"],
 )
