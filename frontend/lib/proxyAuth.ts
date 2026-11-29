@@ -46,7 +46,27 @@ export function forwardAuth(
 // native apps) send neither signal and are NOT a CSRF vector — they carry no
 // ambient credentials — so they pass here and are left to the backend's own
 // token/loopback auth.
+// Hosts the real frontend is ever reached at: loopback (run.sh) or a private-LAN
+// IP (run-network.sh), any port. A request whose Host is anything else — notably
+// a public domain name — is never ours.
+const _HOST_ALLOWLIST =
+  /^(localhost|127\.0\.0\.1|\[?::1\]?|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d{1,5})?$/;
+
+function isHostAllowed(host: string | null): boolean {
+  return !!host && _HOST_ALLOWLIST.test(host);
+}
+
 export function isCrossSiteRequest(req: NextRequest): boolean {
+  // DNS-rebinding guard: `Sec-Fetch-Site: same-origin` (and a matching Host in the
+  // fallback) only prove the request matches the *document's* origin. Under DNS
+  // rebinding that origin is an attacker domain (e.g. evil.com) that now resolves
+  // to 127.0.0.1, so the attacker's same-origin fetch reaches us with a public
+  // Host like `evil.com`. The real frontend is only ever served at localhost or a
+  // private-LAN IP, so any request whose Host is not one of those is not ours —
+  // reject it regardless of Sec-Fetch-Site, before trusting the same-origin label.
+  if (!isHostAllowed(req.headers.get("host"))) {
+    return true;
+  }
   const site = req.headers.get("sec-fetch-site");
   if (site) {
     // The legitimate frontend ALWAYS calls these routes same-origin (a relative

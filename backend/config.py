@@ -222,10 +222,14 @@ def _default_allowed_origins() -> list[str]:
 
 ALLOWED_ORIGINS: list[str] = _default_allowed_origins()
 
-# Private-LAN origins (any port) are allowed by default so the phone/laptop can
-# reach the backend over the LAN in network mode — mirrors next.config.mjs's
-# allowedDevOrigins. The token is still required there, so this regex is a
-# convenience for legitimate same-network devices, not the security boundary.
+# Private-LAN origins (any port) are allowed so the phone/laptop can reach the
+# backend over the LAN in network mode — mirrors next.config.mjs's
+# allowedDevOrigins. This regex is a convenience for legitimate same-network
+# devices and is applied ONLY when VC_AUTH_TOKEN is set (network mode), where the
+# token is the real boundary. In the default tokenless loopback mode there is no
+# token, so the Origin allowlist is the sole browser-side CSRF boundary and must
+# not be widened past the exact localhost frontend origins — see origin_allowed()
+# and the CORS wiring in main.py, which both gate this regex on AUTH_TOKEN.
 # Override or disable with VC_ALLOWED_ORIGIN_REGEX (set it empty to disable).
 _DEFAULT_ORIGIN_REGEX = (
     r"^https?://("
@@ -250,6 +254,13 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # The LAN/any-port regex is only a security boundary in network mode, where a
+    # token is additionally required. In the default tokenless loopback mode this
+    # allowlist is the ONLY browser-side CSRF boundary, so don't widen it beyond
+    # the exact localhost frontend origins above — consult the regex only once a
+    # token is configured.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
