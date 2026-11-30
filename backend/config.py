@@ -224,8 +224,11 @@ ALLOWED_ORIGINS: list[str] = _default_allowed_origins()
 
 # Private-LAN origins (any port) are allowed by default so the phone/laptop can
 # reach the backend over the LAN in network mode — mirrors next.config.mjs's
-# allowedDevOrigins. The token is still required there, so this regex is a
-# convenience for legitimate same-network devices, not the security boundary.
+# allowedDevOrigins. This wide regex is a convenience for legitimate same-network
+# devices and is only honored when a token is configured (see origin_allowed),
+# because network mode forces a token and the token — not the Origin — is the
+# boundary there. In tokenless loopback mode it is NOT applied, so only the exact
+# ALLOWED_ORIGINS are trusted.
 # Override or disable with VC_ALLOWED_ORIGIN_REGEX (set it empty to disable).
 _DEFAULT_ORIGIN_REGEX = (
     r"^https?://("
@@ -250,6 +253,17 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # The broad private-LAN / any-localhost-port regex is only a *convenience* for
+    # legitimate same-network devices in TOKEN mode, where the shared secret — not
+    # the Origin — is the real security boundary (network mode via run-network.sh
+    # forces a token). In tokenless (loopback-only) mode no token is required from
+    # loopback clients, so the Origin check IS the boundary: honoring the wide
+    # regex there would let a malicious page served from any other trusted
+    # localhost port or private-LAN host drive the backend cross-origin (CSRF ->
+    # tool/command execution). So fall back to the exact ALLOWED_ORIGINS set above
+    # unless a token is configured.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))

@@ -80,6 +80,34 @@ class ReadTimelineHandleGuard(unittest.TestCase):
             find.assert_not_called()
 
 
+class OriginAllowlistTokenGating(unittest.TestCase):
+    """The broad private-LAN / any-localhost-port regex is the CSRF boundary only
+    in TOKEN mode. In tokenless (loopback-only) mode the Origin check is the sole
+    gate on command-executing endpoints, so only the exact ALLOWED_ORIGINS may be
+    trusted — otherwise a page served from any other localhost port / private-LAN
+    host could drive the backend cross-origin."""
+
+    def test_exact_frontend_origin_always_allowed(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertTrue(config.origin_allowed("http://localhost:3000"))
+
+    def test_broad_regex_rejected_in_tokenless_mode(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertFalse(config.origin_allowed("http://localhost:4173"))
+            self.assertFalse(config.origin_allowed("http://192.168.1.50:8080"))
+            self.assertFalse(config.origin_allowed("http://127.0.0.1:9999"))
+
+    def test_broad_regex_honored_only_when_token_set(self):
+        with mock.patch.object(config, "AUTH_TOKEN", "s3cret"):
+            self.assertTrue(config.origin_allowed("http://192.168.1.50:8080"))
+            self.assertTrue(config.origin_allowed("http://localhost:4173"))
+
+    def test_empty_origin_rejected(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertFalse(config.origin_allowed(None))
+            self.assertFalse(config.origin_allowed(""))
+
+
 class MintHostAllowlist(unittest.TestCase):
     def test_openai_host_allowed(self):
         main._assert_allowed_mint_host("https://api.openai.com/v1/realtime/client_secrets")
