@@ -250,6 +250,17 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # The broad any-port / private-LAN regex is only a CONVENIENCE for network
+    # mode, where VC_AUTH_TOKEN is the real security boundary. In tokenless
+    # (loopback) mode there is no token, so this Origin allowlist is the ONLY
+    # CSRF barrier on the command-executing direct endpoints (require_auth /
+    # _ws_access_ok). If the regex applied there, any co-resident
+    # `http(s)://localhost:<port>` or private-LAN page could fire a side-effecting
+    # cross-origin request at the backend. So the regex is honored ONLY when a
+    # token is configured; tokenless mode is restricted to the exact frontend
+    # origins in ALLOWED_ORIGINS (which already covers localhost/127.0.0.1:3000).
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
