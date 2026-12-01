@@ -98,5 +98,36 @@ class MintHostAllowlist(unittest.TestCase):
                 "https://my-azure.openai.azure.com/openai/v1/realtime/client_secrets")
 
 
+class OriginAllowlistTokenlessMode(unittest.TestCase):
+    """In tokenless (loopback) mode the Origin allowlist is the only CSRF barrier
+    on the command-executing direct endpoints, so the broad any-port / LAN regex
+    must NOT widen it there — only the exact frontend origins are allowed. The
+    regex convenience applies solely when VC_AUTH_TOKEN is configured."""
+
+    EXACT = "http://localhost:3000"           # a legitimate frontend origin
+    OTHER_PORT = "http://localhost:9999"       # co-resident hostile localhost origin
+    LAN = "http://192.168.1.50:5173"           # private-LAN origin (regex-matched)
+
+    def test_tokenless_allows_exact_frontend_origin(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertIn(self.EXACT, config.ALLOWED_ORIGINS)
+            self.assertTrue(config.origin_allowed(self.EXACT))
+
+    def test_tokenless_rejects_other_localhost_port(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertFalse(config.origin_allowed(self.OTHER_PORT))
+
+    def test_tokenless_rejects_private_lan_origin(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertFalse(config.origin_allowed(self.LAN))
+
+    def test_token_mode_keeps_regex_convenience(self):
+        with mock.patch.object(config, "AUTH_TOKEN", "sekret"):
+            # With a token set (network mode) the token is the real boundary, so
+            # the any-port / LAN regex is honored as a convenience.
+            self.assertTrue(config.origin_allowed(self.OTHER_PORT))
+            self.assertTrue(config.origin_allowed(self.LAN))
+
+
 if __name__ == "__main__":
     unittest.main()
