@@ -250,6 +250,14 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # In tokenless (loopback-only) mode the broad private-LAN / any-port regex is
+    # NOT a convenience layered on top of the token — it is the *only* remaining
+    # cross-origin barrier (any loopback peer is already trusted without a token).
+    # The legitimate frontend origin is exact-listed above, so honoring the regex
+    # here would only reopen the boundary to all-localhost-ports / all-LAN origins.
+    # Only apply the regex when a token actually gates access (network mode).
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
