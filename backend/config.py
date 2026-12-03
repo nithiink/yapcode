@@ -222,11 +222,23 @@ def _default_allowed_origins() -> list[str]:
 
 ALLOWED_ORIGINS: list[str] = _default_allowed_origins()
 
-# Private-LAN origins (any port) are allowed by default so the phone/laptop can
-# reach the backend over the LAN in network mode — mirrors next.config.mjs's
-# allowedDevOrigins. The token is still required there, so this regex is a
-# convenience for legitimate same-network devices, not the security boundary.
-# Override or disable with VC_ALLOWED_ORIGIN_REGEX (set it empty to disable).
+# Private-LAN origins (any port) so the phone/laptop can reach the backend over
+# the LAN in network mode — mirrors next.config.mjs's allowedDevOrigins. This
+# regex is broad (every localhost port and the whole RFC1918 LAN) ON PURPOSE,
+# but only safe when the TOKEN is the real boundary: in network mode
+# VC_AUTH_TOKEN is required even from loopback, so a cross-origin page cannot
+# authenticate and the Origin match is mere convenience.
+#
+# In tokenless loopback mode (plain `run.sh`, no VC_AUTH_TOKEN) there is no
+# token, so the Origin allowlist is the ONLY CSRF boundary — and a broad regex
+# there would let a co-resident page on ANY other localhost/LAN origin (a second
+# dev server, a locally-served/XSS'd page, a rogue device on shared Wi-Fi) drive
+# the command-executing endpoints and the terminal WebSocket cross-origin. So
+# the broad default regex is applied ONLY when a token is configured; tokenless
+# mode falls back to the exact ALLOWED_ORIGINS set (the real frontend dev
+# origin), matching the strict same-origin stance the Next proxy already takes.
+# Override or disable with VC_ALLOWED_ORIGIN_REGEX (set it empty to disable); an
+# explicit value always wins regardless of token mode.
 _DEFAULT_ORIGIN_REGEX = (
     r"^https?://("
     r"localhost|127\.0\.0\.1|\[::1\]|"
@@ -236,9 +248,17 @@ _DEFAULT_ORIGIN_REGEX = (
     r")(:\d{1,5})?$"
 )
 _origin_regex_raw = os.getenv("VC_ALLOWED_ORIGIN_REGEX")
-ALLOWED_ORIGIN_REGEX: str | None = (
-    _DEFAULT_ORIGIN_REGEX if _origin_regex_raw is None else (_origin_regex_raw.strip() or None)
-)
+ALLOWED_ORIGIN_REGEX: str | None
+if _origin_regex_raw is not None:
+    # Explicit operator choice always wins; an empty string disables the regex.
+    ALLOWED_ORIGIN_REGEX = _origin_regex_raw.strip() or None
+elif AUTH_TOKEN:
+    # Network mode: token is the real boundary, broad LAN/any-port regex is fine.
+    ALLOWED_ORIGIN_REGEX = _DEFAULT_ORIGIN_REGEX
+else:
+    # Tokenless loopback mode: no token means the Origin allowlist is the sole
+    # CSRF boundary, so trust only the exact frontend origins in ALLOWED_ORIGINS.
+    ALLOWED_ORIGIN_REGEX = None
 _ORIGIN_RE = re.compile(ALLOWED_ORIGIN_REGEX) if ALLOWED_ORIGIN_REGEX else None
 
 
