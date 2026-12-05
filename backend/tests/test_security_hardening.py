@@ -80,6 +80,38 @@ class ReadTimelineHandleGuard(unittest.TestCase):
             find.assert_not_called()
 
 
+class OriginAuthGate(unittest.TestCase):
+    """In tokenless (default loopback) mode the Origin is the sole gate for the
+    backend's browser-direct endpoints, so it must be an EXACT trusted origin —
+    a same-host/other-port or LAN origin (which the broad convenience regex
+    matches) must NOT be accepted. When a token is set, the regex convenience is
+    allowed because the token is the real boundary."""
+
+    EXACT = "http://localhost:3000"
+    CROSS_PORT = "http://localhost:5173"
+    LAN = "http://192.168.1.50"
+    PUBLIC = "https://evil.example.com"
+
+    def test_tokenless_accepts_only_exact_origin(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""), \
+             mock.patch.object(config, "ALLOWED_ORIGINS", [self.EXACT]):
+            self.assertTrue(config.origin_allowed_for_auth(self.EXACT))
+            # Regex would match these, but they are NOT exact trusted origins.
+            self.assertFalse(config.origin_allowed_for_auth(self.CROSS_PORT))
+            self.assertFalse(config.origin_allowed_for_auth(self.LAN))
+            self.assertFalse(config.origin_allowed_for_auth(self.PUBLIC))
+            self.assertFalse(config.origin_allowed_for_auth(None))
+
+    def test_token_mode_allows_regex_convenience(self):
+        with mock.patch.object(config, "AUTH_TOKEN", "secret"), \
+             mock.patch.object(config, "ALLOWED_ORIGINS", [self.EXACT]):
+            # Token is the boundary, so the LAN/cross-port convenience regex is fine.
+            self.assertTrue(config.origin_allowed_for_auth(self.CROSS_PORT))
+            self.assertTrue(config.origin_allowed_for_auth(self.LAN))
+            # A public origin is still rejected (regex does not match it).
+            self.assertFalse(config.origin_allowed_for_auth(self.PUBLIC))
+
+
 class MintHostAllowlist(unittest.TestCase):
     def test_openai_host_allowed(self):
         main._assert_allowed_mint_host("https://api.openai.com/v1/realtime/client_secrets")
