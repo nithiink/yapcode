@@ -253,3 +253,27 @@ def origin_allowed(origin: str | None) -> bool:
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
+
+
+def origin_allowed_for_auth(origin: str | None) -> bool:
+    """Origin check used as an ACCESS-CONTROL gate for the backend's own
+    browser-direct endpoints (HTTP `require_auth` + the terminal WebSocket), as
+    opposed to merely shaping CORS response headers.
+
+    When VC_AUTH_TOKEN is set, the shared secret is the real boundary and the
+    broad private-LAN regex is only a convenience for legitimate same-network
+    devices, so defer to `origin_allowed()`.
+
+    When NO token is configured (the default loopback-only mode), the Origin is
+    the ONLY thing between a co-resident browser page and this command-executing
+    backend. The broad `_DEFAULT_ORIGIN_REGEX` matches localhost/loopback/LAN on
+    ANY port, so trusting it here would let a malicious same-host dev server
+    (e.g. `http://localhost:5173`) or a LAN host drive the backend cross-origin
+    (CSRF → RCE). Require an EXACT trusted frontend origin instead — the default
+    `http://localhost:3000` is already in ALLOWED_ORIGINS, and other origins are
+    added explicitly via VC_ALLOWED_ORIGINS."""
+    if not origin:
+        return False
+    if AUTH_TOKEN:
+        return origin_allowed(origin)
+    return origin in ALLOWED_ORIGINS
