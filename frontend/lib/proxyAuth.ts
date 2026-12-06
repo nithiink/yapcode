@@ -46,7 +46,58 @@ export function forwardAuth(
 // native apps) send neither signal and are NOT a CSRF vector — they carry no
 // ambient credentials — so they pass here and are left to the backend's own
 // token/loopback auth.
+//
+// DNS-rebinding defense: the same-origin signals above are satisfied by a
+// rebinding attacker. A page served from `http://attacker.com:3000` whose DNS is
+// then rebound to 127.0.0.1 can `fetch("http://attacker.com:3000/api/...")` —
+// that request is genuinely same-origin (page and request host are both
+// `attacker.com:3000`), so `Sec-Fetch-Site` is `same-origin` and
+// `Origin.host === Host`, yet it lands on the victim's loopback proxy. The
+// browser-sent `Host` header still carries the attacker's PUBLIC name, so we pin
+// `Host` to the names the app is actually reached by: loopback and the
+// private-LAN ranges (mirroring the backend's own origin allowlist and
+// next.config's allowedDevOrigins), plus any operator-configured
+// `VC_ALLOWED_HOSTS`. A rebound public name is refused even when the same-origin
+// signals pass.
+function hostAllowed(hostHeader: string | null): boolean {
+  if (!hostHeader) return false; // no Host -> can't vouch for it; treat as hostile
+  const raw = hostHeader.trim().toLowerCase();
+  // Strip the port, handling IPv6 literals in brackets (e.g. "[::1]:3000").
+  const hostname = raw.startsWith("[")
+    ? raw.slice(1, raw.indexOf("]") > 0 ? raw.indexOf("]") : raw.length)
+    : raw.split(":")[0];
+  if (!hostname) return false;
+  // Loopback.
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1")
+    return true;
+  if (hostname.endsWith(".localhost")) return true;
+  // Loopback and private-LAN IPv4 literals (RFC 1918) — a rebinding attacker
+  // uses a public NAME, so allowing private IP literals broadly is safe here and
+  // keeps network (phone-on-LAN) mode working.
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
+  // Operator-configured extra hosts (comma-separated; hostname or host:port),
+  // the proxy-side parallel of the backend's VC_ALLOWED_ORIGINS.
+  const extra = (process.env.VC_ALLOWED_HOSTS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  for (const e of extra) {
+    const eHost = e.startsWith("[")
+      ? e.slice(1, e.indexOf("]") > 0 ? e.indexOf("]") : e.length)
+      : e.split(":")[0];
+    if (e === raw || eHost === hostname) return true;
+  }
+  return false;
+}
+
 export function isCrossSiteRequest(req: NextRequest): boolean {
+  // DNS-rebinding defense first: a rebound public hostname yields a same-origin
+  // Sec-Fetch-Site yet carries a non-local Host, so pin Host before trusting any
+  // browser-set same-origin signal below.
+  if (!hostAllowed(req.headers.get("host"))) return true;
   const site = req.headers.get("sec-fetch-site");
   if (site) {
     // The legitimate frontend ALWAYS calls these routes same-origin (a relative
