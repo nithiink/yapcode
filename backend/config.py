@@ -253,3 +253,23 @@ def origin_allowed(origin: str | None) -> bool:
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
+
+
+def origin_allowed_for_request(origin: str | None) -> bool:
+    """Cross-origin gate for the browser-DIRECT backend endpoints (:8000) —
+    `/tools/execute`, `/session`, `/cost/log`, `/debug/*`, and the terminal WS —
+    which the browser reaches without the same-origin Next proxy in front.
+
+    In no-token (loopback-trust) mode the broad LAN regex is NOT a safe
+    boundary: with no token required, it would be the ONLY cross-origin check,
+    and it accepts any localhost/LAN origin on ANY port. A co-resident hostile
+    page (e.g. a second localhost dev server) could then fire a no-preflight
+    "simple" POST at :8000 and drive the command-executing backend via CSRF. So
+    require an EXACT frontend origin here. The permissive regex is kept only in
+    token-authenticated (network) mode, where the token is the real boundary and
+    the regex is genuinely just a convenience for legitimate LAN devices."""
+    if not origin:
+        return False
+    if AUTH_TOKEN:
+        return origin_allowed(origin)
+    return origin in ALLOWED_ORIGINS
