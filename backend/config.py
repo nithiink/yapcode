@@ -253,3 +253,45 @@ def origin_allowed(origin: str | None) -> bool:
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
+
+
+# --- Host-header allowlist (anti-DNS-rebinding) -----------------------------
+#
+# Loopback trust (no-token mode) + no Host validation let a remote web page use
+# DNS rebinding: it re-points its own domain at 127.0.0.1 so the browser issues
+# *same-origin* requests (no Origin header) to the backend, which then pass the
+# loopback check and can read sensitive GET endpoints (/debug/*). Validating the
+# Host header against the addresses this server actually answers to — loopback +
+# private-LAN, mirroring the Origin ranges above — rejects the rebind, whose Host
+# is the attacker's own domain. Extend with VC_ALLOWED_HOSTS (comma-separated
+# host[:port]) for custom-hostname deployments.
+_DEFAULT_HOST_REGEX = (
+    r"^("
+    r"localhost|127\.0\.0\.1|\[::1\]|::1|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|"
+    r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r")(:\d{1,5})?$"
+)
+_HOST_RE = re.compile(_DEFAULT_HOST_REGEX)
+ALLOWED_HOSTS: list[str] = [
+    h.strip().lower() for h in (os.getenv("VC_ALLOWED_HOSTS") or "").split(",") if h.strip()
+]
+
+
+def host_allowed(host: str | None) -> bool:
+    """Whether the request's Host header names this server by an address it
+    actually answers to (loopback / private-LAN, or an explicit VC_ALLOWED_HOSTS
+    entry). Defeats DNS rebinding on the loopback-trust path: a rebind carries the
+    attacker's domain as Host and is refused.
+
+    A missing Host (non-browser / HTTP/1.0 clients) is allowed — it carries no
+    ambient browser credentials and so is not a rebinding vector; those callers
+    are still gated by the token/loopback rule in main._access_ok()."""
+    if not host:
+        return True
+    h = host.strip().lower()
+    if h in ALLOWED_HOSTS:
+        return True
+    # fullmatch (not match) so a trailing newline / suffix can't slip past `$`.
+    return bool(_HOST_RE.fullmatch(h))

@@ -98,5 +98,35 @@ class MintHostAllowlist(unittest.TestCase):
                 "https://my-azure.openai.azure.com/openai/v1/realtime/client_secrets")
 
 
+class HostHeaderAllowlist(unittest.TestCase):
+    """Anti-DNS-rebinding: the Host header must name an address this server
+    actually answers to (loopback / private-LAN), else the request is refused."""
+
+    def test_loopback_hosts_allowed(self):
+        for h in ["localhost", "127.0.0.1", "localhost:8000", "127.0.0.1:8000", "[::1]:8000"]:
+            self.assertTrue(config.host_allowed(h), h)
+
+    def test_private_lan_hosts_allowed(self):
+        for h in ["192.168.1.5:8000", "10.0.0.2:8000", "172.16.9.9:3000"]:
+            self.assertTrue(config.host_allowed(h), h)
+
+    def test_rebinding_domain_rejected(self):
+        # The DNS-rebinding attack's requests carry the attacker's domain as Host.
+        for h in ["evil.example.com", "evil.example.com:8000", "attacker.test"]:
+            self.assertFalse(config.host_allowed(h), h)
+
+    def test_public_ip_rejected(self):
+        self.assertFalse(config.host_allowed("8.8.8.8:8000"))
+
+    def test_missing_host_allowed(self):
+        # Non-browser clients may omit Host; they carry no ambient credentials and
+        # are not a rebinding vector (still gated by the token/loopback rule).
+        self.assertTrue(config.host_allowed(None))
+        self.assertTrue(config.host_allowed(""))
+
+    def test_trailing_newline_cannot_bypass_anchor(self):
+        self.assertFalse(config.host_allowed("localhost\nevil.example.com"))
+
+
 if __name__ == "__main__":
     unittest.main()

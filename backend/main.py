@@ -212,6 +212,11 @@ async def require_auth(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin and not config.origin_allowed(origin):
         raise HTTPException(status_code=403, detail="origin not allowed")
+    # Host-header allowlist: defeats DNS rebinding, which would otherwise launder
+    # a remote page's request into a trusted loopback call on a same-origin (no
+    # Origin header) GET. The rebind's Host is the attacker's domain, so it fails.
+    if not config.host_allowed(request.headers.get("host")):
+        raise HTTPException(status_code=403, detail="host not allowed")
     token = _token_from(request.headers, request.query_params)
     ok, reason = _access_ok(request.client.host if request.client else None, token)
     if not ok:
@@ -225,6 +230,8 @@ def _ws_access_ok(ws: WebSocket) -> tuple[bool, int]:
     origin = ws.headers.get("origin")
     if origin and not config.origin_allowed(origin):
         return False, 4403  # forbidden origin
+    if not config.host_allowed(ws.headers.get("host")):
+        return False, 4403  # forbidden host (anti-DNS-rebinding)
     token = _token_from(ws.headers, ws.query_params)
     ok, _reason = _access_ok(ws.client.host if ws.client else None, token)
     return (True, 0) if ok else (False, 4401)  # unauthorized
@@ -408,7 +415,10 @@ async def create_session(req: SessionRequest) -> dict[str, Any]:
             raise
         except Exception as exc:
             log.exception("gemini token mint failed")
-            raise HTTPException(status_code=502, detail=f"gemini mint failed: {exc}") from exc
+            # Keep the provider's error only in the server log (above); return a
+            # generic message so provider-side detail isn't disclosed to callers.
+            raise HTTPException(status_code=502,
+                                detail="gemini realtime token mint failed — see backend logs") from exc
         return {
             "value": token,
             "provider": "gemini",
@@ -427,8 +437,12 @@ async def create_session(req: SessionRequest) -> dict[str, Any]:
             log.exception("client_secrets mint failed")
             raise HTTPException(status_code=502, detail=f"mint request failed: {exc}") from exc
     if resp.status_code >= 400:
+        # Log the provider's verbose body server-side, but return a generic
+        # message: resp.text can disclose internal infra detail (Azure resource/
+        # deployment/endpoint names, provider diagnostics) to the caller.
         log.warning("%s mint error %s: %s", provider, resp.status_code, resp.text)
-        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+        raise HTTPException(status_code=resp.status_code,
+                            detail="realtime token mint failed — see backend logs")
     data = resp.json()
     data["webrtc_url"] = webrtc_url
     data["provider"] = provider
