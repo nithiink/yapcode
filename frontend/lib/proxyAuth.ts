@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { hostnameAllowed } from "./hostAllowlist";
 
 // Forward the browser-presented shared-secret token to the backend.
 //
@@ -68,9 +69,24 @@ export function isCrossSiteRequest(req: NextRequest): boolean {
   return false; // no browser-origin signals -> not a cross-site browser request
 }
 
-// Returns a 403 response if the request is cross-site, else null. Call at the
-// top of every /api/* route handler before doing any work or forwarding.
+// Whether the request's Host header names a host this app is legitimately served
+// on — a DNS-rebinding defense (see ./hostAllowlist). Validating Host matters
+// because a rebound request is legitimately same-origin, so the Sec-Fetch-Site /
+// Origin checks above cannot catch it.
+export function isAllowedHost(req: NextRequest): boolean {
+  return hostnameAllowed(req.headers.get("host"));
+}
+
+// Returns a 403 response if the request's Host is not allowlisted (DNS-rebinding
+// defense) or it is cross-site (CSRF), else null. Call at the top of every
+// /api/* route handler before doing any work or forwarding.
 export function blockCrossSite(req: NextRequest): NextResponse | null {
+  if (!isAllowedHost(req)) {
+    return NextResponse.json(
+      { error: "host not allowed" },
+      { status: 403 },
+    );
+  }
   if (isCrossSiteRequest(req)) {
     return NextResponse.json(
       { error: "cross-site request blocked" },
