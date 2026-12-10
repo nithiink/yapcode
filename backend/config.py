@@ -227,9 +227,19 @@ ALLOWED_ORIGINS: list[str] = _default_allowed_origins()
 # allowedDevOrigins. The token is still required there, so this regex is a
 # convenience for legitimate same-network devices, not the security boundary.
 # Override or disable with VC_ALLOWED_ORIGIN_REGEX (set it empty to disable).
+#
+# Loopback origins are deliberately NOT matched here. The exact ALLOWED_ORIGINS
+# list above already covers the real frontend (localhost:3000 / 127.0.0.1:3000,
+# http + https) and is consulted first in origin_allowed(). Matching
+# localhost / 127.0.0.1 / [::1] on ANY port (the old `(:\d{1,5})?` wildcard
+# applied to the loopback alternatives) made every co-resident localhost web
+# origin — a different local dev server, or any local app with an XSS — a trusted
+# origin of the command-executing backend in the default tokenless mode. Scope
+# loopback trust to the exact frontend origin via ALLOWED_ORIGINS; keep only the
+# private-LAN ranges here (needed for the phone flow, and token-gated in network
+# mode).
 _DEFAULT_ORIGIN_REGEX = (
     r"^https?://("
-    r"localhost|127\.0\.0\.1|\[::1\]|"
     r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
     r"192\.168\.\d{1,3}\.\d{1,3}|"
     r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"

@@ -80,6 +80,33 @@ class ReadTimelineHandleGuard(unittest.TestCase):
             find.assert_not_called()
 
 
+class OriginAllowlist(unittest.TestCase):
+    """Loopback origins are trusted only on the exact frontend origin (via the
+    ALLOWED_ORIGINS list), not on any port (the old regex wildcard). Private-LAN
+    origins stay allowed on any port for the phone flow."""
+
+    def test_exact_frontend_localhost_allowed(self):
+        for o in ("http://localhost:3000", "http://127.0.0.1:3000",
+                  "https://localhost:3000", "https://127.0.0.1:3000"):
+            self.assertTrue(config.origin_allowed(o), o)
+
+    def test_other_localhost_ports_rejected(self):
+        # A co-resident local dev server / app must NOT be a trusted origin.
+        for o in ("http://localhost:5173", "http://127.0.0.1:8000",
+                  "http://localhost:8080", "http://[::1]:3000"):
+            self.assertFalse(config.origin_allowed(o), o)
+
+    def test_private_lan_any_port_allowed(self):
+        for o in ("http://192.168.1.5:3000", "http://10.0.0.5:5173",
+                  "http://172.16.3.4:9000"):
+            self.assertTrue(config.origin_allowed(o), o)
+
+    def test_remote_origin_rejected(self):
+        for o in ("https://evil.example.com", "http://example.com:3000",
+                  "http://8.8.8.8:3000"):
+            self.assertFalse(config.origin_allowed(o), o)
+
+
 class MintHostAllowlist(unittest.TestCase):
     def test_openai_host_allowed(self):
         main._assert_allowed_mint_host("https://api.openai.com/v1/realtime/client_secrets")
