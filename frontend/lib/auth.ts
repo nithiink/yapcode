@@ -18,7 +18,13 @@ function captureFromUrl(): string | null {
   try {
     const hash = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
     const query = new URLSearchParams(window.location.search);
-    const token = hash.get("vc_token") || query.get("vc_token");
+    // Honor the token ONLY from the URL fragment (#vc_token=...), which the
+    // browser never transmits to the server. A ?vc_token= query param would be
+    // sent to the server (and any reverse proxy) on the initial navigation,
+    // landing the long-lived shared secret in access logs and Referer before
+    // the JS below can strip it — so we deliberately do not accept it there.
+    // We still strip any stray ?vc_token= from the visible URL below.
+    const token = hash.get("vc_token");
     if (!token) return null;
     window.localStorage.setItem(KEY, token);
     // Remove the token from the visible URL (history, bookmarks, screen-share).
