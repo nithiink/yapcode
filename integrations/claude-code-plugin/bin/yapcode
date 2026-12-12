@@ -19,7 +19,7 @@ CWD="${1:-$(pwd)}"
 hdr=(-H "Content-Type: application/json")
 [ -n "${YAPCODE_TOKEN:-}" ] && hdr+=(-H "X-VC-Token: ${YAPCODE_TOKEN}")
 
-req="$(CWD="$CWD" python3 -c \
+req="$(CWD="$CWD" python3 -I -c \
   'import json,os; print(json.dumps({"name":"start_session","arguments":{"project_path":os.environ["CWD"]}}))')"
 
 resp="$(curl -fsS -X POST "$URL/tools/execute" "${hdr[@]}" -d "$req")" || {
@@ -27,7 +27,7 @@ resp="$(curl -fsS -X POST "$URL/tools/execute" "${hdr[@]}" -d "$req")" || {
   exit 1
 }
 
-sid="$(printf '%s' "$resp" | python3 -c \
+sid="$(printf '%s' "$resp" | python3 -I -c \
   'import sys,json; d=json.load(sys.stdin); r=d.get("result",d); print(r.get("session_id",""))' \
   2>/dev/null || true)"
 
