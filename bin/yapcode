@@ -110,7 +110,7 @@ secret_receipt() { # secret_receipt "<secret>"
 
 gen_token() { # cryptographically-strong, URL-safe
   if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+    python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))'
   elif command -v openssl >/dev/null 2>&1; then
     openssl rand -base64 32 | tr -d '/+=\n'
   else
