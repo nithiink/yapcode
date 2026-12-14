@@ -242,14 +242,26 @@ ALLOWED_ORIGIN_REGEX: str | None = (
 _ORIGIN_RE = re.compile(ALLOWED_ORIGIN_REGEX) if ALLOWED_ORIGIN_REGEX else None
 
 
-def origin_allowed(origin: str | None) -> bool:
+def origin_allowed(origin: str | None, *, strict: bool = False) -> bool:
     """Whether a browser Origin header is permitted (used for the WebSocket
     handshake, where CORS middleware doesn't apply). An empty Origin (non-browser
-    clients) returns False here; the WS path treats a missing Origin separately."""
+    clients) returns False here; the WS path treats a missing Origin separately.
+
+    When ``strict`` is True, ONLY the exact trusted frontend origins
+    (ALLOWED_ORIGINS) are accepted and the broad private-LAN / any-localhost-port
+    convenience regex is NOT consulted. Callers pass strict=True in tokenless
+    (loopback) mode, where this Origin check is the sole CSRF boundary: without a
+    VC_AUTH_TOKEN, any page whose origin matches the wide regex (e.g. another app
+    on http://localhost:<any-port>, or an attacker page on the private LAN) could
+    otherwise drive the command-executing endpoints from the victim's browser. The
+    wide regex stays available only when a token is configured, where the token —
+    not the origin — is the real security boundary."""
     if not origin:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    if strict:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))

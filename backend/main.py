@@ -210,7 +210,11 @@ async def require_auth(request: Request) -> None:
     # a loopback-trusted browser. The same-origin Next proxy and native clients
     # send no Origin; only real cross-origin browser requests carry one.
     origin = request.headers.get("origin")
-    if origin and not config.origin_allowed(origin):
+    # In tokenless (loopback) mode the Origin allowlist is the only CSRF boundary,
+    # so restrict it to the exact trusted frontend origins — don't honor the broad
+    # private-LAN / any-localhost-port regex, which a malicious same-machine or
+    # same-LAN page could otherwise use to reach the command-executing endpoints.
+    if origin and not config.origin_allowed(origin, strict=not config.AUTH_TOKEN):
         raise HTTPException(status_code=403, detail="origin not allowed")
     token = _token_from(request.headers, request.query_params)
     ok, reason = _access_ok(request.client.host if request.client else None, token)
@@ -223,7 +227,8 @@ def _ws_access_ok(ws: WebSocket) -> tuple[bool, int]:
     Returns (ok, close_code). Enforces the Origin allowlist for browser clients
     and the same token/loopback rule as HTTP."""
     origin = ws.headers.get("origin")
-    if origin and not config.origin_allowed(origin):
+    # Same strict-in-tokenless-mode rule as require_auth (see comment there).
+    if origin and not config.origin_allowed(origin, strict=not config.AUTH_TOKEN):
         return False, 4403  # forbidden origin
     token = _token_from(ws.headers, ws.query_params)
     ok, _reason = _access_ok(ws.client.host if ws.client else None, token)

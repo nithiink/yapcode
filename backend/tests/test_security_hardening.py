@@ -80,6 +80,36 @@ class ReadTimelineHandleGuard(unittest.TestCase):
             find.assert_not_called()
 
 
+class OriginAllowlistStrictMode(unittest.TestCase):
+    """In tokenless (loopback) mode the Origin check is the sole CSRF boundary, so
+    only the exact trusted frontend origins are accepted; the broad private-LAN /
+    any-localhost-port convenience regex is honored only when a token is set."""
+
+    def test_exact_frontend_origin_allowed_in_strict_mode(self):
+        for good in ("http://localhost:3000", "http://127.0.0.1:3000"):
+            self.assertTrue(config.origin_allowed(good, strict=True), good)
+
+    def test_broad_regex_origins_rejected_in_strict_mode(self):
+        # Other localhost ports and private-LAN hosts must NOT pass without a token.
+        for bad in (
+            "http://localhost:9999",
+            "http://127.0.0.1:5173",
+            "http://192.168.1.50",
+            "http://10.0.0.5:8080",
+            "https://172.16.3.4:3000",
+        ):
+            self.assertFalse(config.origin_allowed(bad, strict=True), bad)
+
+    def test_broad_regex_still_allowed_when_not_strict(self):
+        # Network/token mode keeps the LAN convenience (the token is the boundary).
+        for good in ("http://192.168.1.50", "http://localhost:9999"):
+            self.assertTrue(config.origin_allowed(good, strict=False), good)
+
+    def test_offorigin_internet_rejected_either_way(self):
+        for mode in (True, False):
+            self.assertFalse(config.origin_allowed("https://evil.example.com", strict=mode))
+
+
 class MintHostAllowlist(unittest.TestCase):
     def test_openai_host_allowed(self):
         main._assert_allowed_mint_host("https://api.openai.com/v1/realtime/client_secrets")
