@@ -250,6 +250,17 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # The broad private-LAN / any-port regex is a *convenience* for LAN devices and
+    # is only safe when the shared-secret token is the real gate (network mode always
+    # sets VC_AUTH_TOKEN). In the default token-less loopback mode it would otherwise
+    # be the SOLE barrier for the browser-direct WS/SSE endpoints, so a page served
+    # from any *other* local port or private-LAN host (a second dev server, a
+    # malicious local app, reflected XSS in another local app) would pass the Origin
+    # check and could drive the live-terminal socket (keystroke injection -> RCE) or
+    # read /debug/stream. So the regex applies only when a token is configured; the
+    # exact ALLOWED_ORIGINS frontend origins still work token-less.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
