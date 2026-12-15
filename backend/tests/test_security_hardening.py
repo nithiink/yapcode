@@ -98,5 +98,41 @@ class MintHostAllowlist(unittest.TestCase):
                 "https://my-azure.openai.azure.com/openai/v1/realtime/client_secrets")
 
 
+class OriginAllowlistTokenGate(unittest.TestCase):
+    """The broad private-LAN/any-port Origin regex must only gate the browser-direct
+    WS/SSE endpoints when a token is the real auth boundary. In the default token-less
+    loopback mode, only the exact ALLOWED_ORIGINS frontend origins are trusted — else a
+    page from any other local port/LAN host could drive the live-terminal WS (keystroke
+    injection -> RCE) or read /debug/stream."""
+
+    FRONTEND = "http://localhost:3000"            # exact ALLOWED_ORIGINS entry
+    OTHER_PORT = "http://localhost:5173"          # different local origin (attacker page)
+    LAN = "http://192.168.1.5:3000"               # private-LAN origin (regex-only)
+
+    def test_tokenless_rejects_other_local_and_lan_origins(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertTrue(config.origin_allowed(self.FRONTEND))
+            self.assertFalse(config.origin_allowed(self.OTHER_PORT))
+            self.assertFalse(config.origin_allowed(self.LAN))
+
+    def test_token_mode_allows_lan_convenience_origins(self):
+        # With a token set, the token is the real gate, so the LAN/any-port regex is
+        # restored as a convenience for legitimate same-network devices.
+        with mock.patch.object(config, "AUTH_TOKEN", "s3cret"):
+            self.assertTrue(config.origin_allowed(self.FRONTEND))
+            self.assertTrue(config.origin_allowed(self.OTHER_PORT))
+            self.assertTrue(config.origin_allowed(self.LAN))
+
+    def test_internet_origin_always_rejected(self):
+        for token in ("", "s3cret"):
+            with mock.patch.object(config, "AUTH_TOKEN", token):
+                self.assertFalse(config.origin_allowed("https://evil.example.com"))
+
+    def test_empty_origin_rejected(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertFalse(config.origin_allowed(None))
+            self.assertFalse(config.origin_allowed(""))
+
+
 if __name__ == "__main__":
     unittest.main()
