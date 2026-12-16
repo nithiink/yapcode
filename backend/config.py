@@ -253,3 +253,48 @@ def origin_allowed(origin: str | None) -> bool:
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
+
+
+# --- Host-header allowlist (anti-DNS-rebinding) ------------------------------
+#
+# The same-origin / Sec-Fetch-Site CSRF checks (Next proxy) and the Origin
+# allowlist above both reason about the ORIGIN the browser reports. DNS
+# rebinding defeats that: a page served from http://evil.com:3000 rebinds
+# evil.com -> 127.0.0.1, so the request is GENUINELY same-origin and carries an
+# Origin/Host of evil.com, yet lands on the loopback-trusted backend. The Host
+# header still names the attacker's domain, so validating it against a
+# loopback / private-LAN allowlist is the canonical, browser-independent defense
+# (Sec-Fetch-Site / Origin cannot provide it). Mirrors _DEFAULT_ORIGIN_REGEX
+# minus the scheme. Extend with VC_ALLOWED_HOSTS (comma-separated exact
+# host[:port] values) for a network-mode deployment served under a real hostname.
+_DEFAULT_HOST_REGEX = (
+    r"^("
+    r"localhost|127\.0\.0\.1|\[::1\]|::1|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|"
+    r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r")(:\d{1,5})?$"
+)
+_HOST_RE = re.compile(_DEFAULT_HOST_REGEX)
+ALLOWED_HOSTS_EXTRA: set[str] = {
+    h.strip().lower() for h in (os.getenv("VC_ALLOWED_HOSTS") or "").split(",") if h.strip()
+}
+
+
+def host_allowed(host: str | None) -> bool:
+    """Whether the HTTP/WebSocket Host header names a host we legitimately serve
+    on. Defeats DNS rebinding: a rebound public hostname (evil.com -> 127.0.0.1)
+    still carries `Host: evil.com`, which is rejected here; only loopback and
+    private-LAN literals (the names the real frontend is ever reached at) pass.
+
+    An absent Host is allowed — HTTP/1.0 and non-browser clients may omit it, and
+    a rebinding attack always carries one, so this doesn't weaken the defense.
+    Extend the allowlist with VC_ALLOWED_HOSTS for custom network-mode hostnames.
+    """
+    if not host:
+        return True
+    h = host.strip()
+    # fullmatch so a trailing newline / suffix can't slip past the `$` anchor.
+    if _HOST_RE.fullmatch(h):
+        return True
+    return h.lower() in ALLOWED_HOSTS_EXTRA

@@ -212,6 +212,13 @@ async def require_auth(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin and not config.origin_allowed(origin):
         raise HTTPException(status_code=403, detail="origin not allowed")
+    # Host allowlist (anti-DNS-rebinding). The Origin check above is skipped when
+    # no Origin is present (same-origin GET/EventSource send none), so it can't
+    # stop a rebinding page from reaching a loopback-trusted backend. The Host
+    # header still names the attacker's domain, so reject any Host that isn't
+    # loopback / private-LAN. Proxied requests carry Host: localhost:8000 and pass.
+    if not config.host_allowed(request.headers.get("host")):
+        raise HTTPException(status_code=403, detail="host not allowed")
     token = _token_from(request.headers, request.query_params)
     ok, reason = _access_ok(request.client.host if request.client else None, token)
     if not ok:
@@ -225,6 +232,10 @@ def _ws_access_ok(ws: WebSocket) -> tuple[bool, int]:
     origin = ws.headers.get("origin")
     if origin and not config.origin_allowed(origin):
         return False, 4403  # forbidden origin
+    # Host allowlist (anti-DNS-rebinding) — see require_auth. A rebound foreign
+    # Host must not reach the keystroke-injecting terminal socket.
+    if not config.host_allowed(ws.headers.get("host")):
+        return False, 4403  # forbidden host
     token = _token_from(ws.headers, ws.query_params)
     ok, _reason = _access_ok(ws.client.host if ws.client else None, token)
     return (True, 0) if ok else (False, 4401)  # unauthorized
