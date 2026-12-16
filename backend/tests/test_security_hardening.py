@@ -4,6 +4,9 @@
 - py/path-injection:   session ids / cwds are validated against an allowlist at
                        the sink (session control dir, transcript glob, project root).
 - py/full-ssrf:        the realtime-token mint URL is pinned to an allowed host.
+- dns-rebinding:        the Host header is allowlisted (loopback / private-LAN)
+                       so a rebound foreign Host can't drive the loopback-trusted
+                       backend through the same-origin proxy or the debug/WS paths.
 
     python -m unittest discover -s backend/tests
 """
@@ -96,6 +99,35 @@ class MintHostAllowlist(unittest.TestCase):
         with mock.patch.object(main, "AZURE_ENDPOINT", "https://my-azure.openai.azure.com"):
             main._assert_allowed_mint_host(
                 "https://my-azure.openai.azure.com/openai/v1/realtime/client_secrets")
+
+
+class HostHeaderAllowlist(unittest.TestCase):
+    def test_loopback_hosts_allowed(self):
+        for host in ["localhost", "localhost:3000", "127.0.0.1:8000", "[::1]:8000", "::1"]:
+            self.assertTrue(config.host_allowed(host), host)
+
+    def test_private_lan_hosts_allowed(self):
+        for host in ["192.168.1.5:3000", "10.0.0.2:8000", "172.16.4.9:3000"]:
+            self.assertTrue(config.host_allowed(host), host)
+
+    def test_rebound_foreign_host_rejected(self):
+        # DNS rebinding: evil.com resolves to 127.0.0.1 but the Host stays evil.com.
+        for host in ["evil.com", "evil.com:3000", "attacker.example:8000",
+                     "127.0.0.1.evil.com", "10.0.0.2.evil.com:3000"]:
+            self.assertFalse(config.host_allowed(host), host)
+
+    def test_absent_host_allowed(self):
+        # Non-browser / HTTP/1.0 clients may omit Host; rebinding always sends one.
+        self.assertTrue(config.host_allowed(None))
+        self.assertTrue(config.host_allowed(""))
+
+    def test_trailing_newline_cannot_slip_past_anchor(self):
+        self.assertFalse(config.host_allowed("127.0.0.1:8000\nevil.com"))
+
+    def test_vc_allowed_hosts_extends_allowlist(self):
+        with mock.patch.object(config, "ALLOWED_HOSTS_EXTRA", {"laptop.local:8000"}):
+            self.assertTrue(config.host_allowed("laptop.local:8000"))
+            self.assertFalse(config.host_allowed("other.local:8000"))
 
 
 if __name__ == "__main__":
