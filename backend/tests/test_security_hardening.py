@@ -4,6 +4,9 @@
 - py/path-injection:   session ids / cwds are validated against an allowlist at
                        the sink (session control dir, transcript glob, project root).
 - py/full-ssrf:        the realtime-token mint URL is pinned to an allowed host.
+- dns-rebinding:       the Host header is validated so an Origin-less same-origin
+                       GET (browsers omit Origin there) from a rebound page can't
+                       read the loopback-trusted debug/event stream.
 
     python -m unittest discover -s backend/tests
 """
@@ -96,6 +99,37 @@ class MintHostAllowlist(unittest.TestCase):
         with mock.patch.object(main, "AZURE_ENDPOINT", "https://my-azure.openai.azure.com"):
             main._assert_allowed_mint_host(
                 "https://my-azure.openai.azure.com/openai/v1/realtime/client_secrets")
+
+
+class HostHeaderAllowlist(unittest.TestCase):
+    """DNS-rebinding defense: config.host_allowed() rejects a Host header naming a
+    foreign domain while accepting the real local/LAN backend."""
+
+    def test_loopback_hosts_allowed(self):
+        for h in ["localhost:8000", "127.0.0.1:8000", "localhost", "[::1]:8000"]:
+            self.assertTrue(config.host_allowed(h), h)
+
+    def test_private_lan_hosts_allowed(self):
+        for h in ["192.168.1.5:8000", "10.0.0.2:8000", "172.16.4.9:3000"]:
+            self.assertTrue(config.host_allowed(h), h)
+
+    def test_rebinding_domain_rejected(self):
+        for h in ["evil.com:8000", "attacker.example:8000", "example.com",
+                  "8.8.8.8:8000", "yapcode.evil.com"]:
+            self.assertFalse(config.host_allowed(h), h)
+
+    def test_missing_host_is_not_judged(self):
+        # A non-browser client (curl/native) sends no browser credentials; the
+        # caller only acts on a Host that is actually present.
+        self.assertTrue(config.host_allowed(None))
+        self.assertTrue(config.host_allowed(""))
+
+    def test_vc_allowed_hosts_env(self):
+        with mock.patch.dict(os.environ, {"VC_ALLOWED_HOSTS": "laptop.local, nas.lan"}):
+            self.assertTrue(config.host_allowed("laptop.local:8000"))
+            self.assertTrue(config.host_allowed("nas.lan"))
+        # Outside the configured set it is rejected again.
+        self.assertFalse(config.host_allowed("laptop.local:8000"))
 
 
 if __name__ == "__main__":
