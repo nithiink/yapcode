@@ -25,6 +25,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+from urllib.parse import urlsplit
 
 # backend/.env lives next to this file — resolved explicitly (not by CWD) so
 # `uvicorn main:app` from any directory behaves the same.
@@ -253,3 +254,73 @@ def origin_allowed(origin: str | None) -> bool:
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
+
+
+# --- Host-header allowlist (DNS-rebinding defense) ---------------------------
+#
+# origin_allowed() above only fires when a browser actually sends an Origin
+# header — and browsers OMIT Origin on same-origin GET / EventSource requests.
+# In the default tokenless mode the backend trusts any loopback peer (see
+# main._access_ok), so a DNS-rebinding page (its hostname rebound to 127.0.0.1)
+# could issue an Origin-less same-origin GET against the browser-direct endpoints
+# (/debug/stream, /debug/recent, ...) and read the pipeline event log. The Host
+# header is the one signal that still distinguishes "browser talking to
+# localhost:8000" from "browser talking to evil.com:8000 (rebound to 127.0.0.1)":
+# the browser always sends it, and a rebound request carries the attacker's own
+# domain. Validating it closes the leak regardless of whether Origin is present.
+
+# Hostnames that always denote the local backend (the loopback interface).
+_LOOPBACK_HOSTNAMES: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _hostname_of(host_or_origin: str | None) -> str | None:
+    """Hostname (no scheme, no port, no brackets) of a Host header or origin URL,
+    lowercased, or None if it can't be parsed. A bare `host:port` is prefixed with
+    `//` so urlsplit handles IPv6 literals and ports for us."""
+    if not host_or_origin or not host_or_origin.strip():
+        return None
+    value = host_or_origin.strip()
+    if "://" not in value:
+        value = "//" + value
+    try:
+        return (urlsplit(value).hostname or "").lower() or None
+    except ValueError:
+        return None
+
+
+def _allowed_hostnames() -> set[str]:
+    """Host-header hostnames permitted beyond loopback: the hostnames of the
+    configured frontend origins (so a LAN host that already works for Origin also
+    works for Host) plus any explicit VC_ALLOWED_HOSTS entries (comma-separated)."""
+    out: set[str] = set()
+    for o in ALLOWED_ORIGINS:
+        h = _hostname_of(o)
+        if h:
+            out.add(h)
+    for raw in (os.getenv("VC_ALLOWED_HOSTS") or "").split(","):
+        h = raw.strip().lower()
+        if h:
+            out.add(h)
+    return out
+
+
+def host_allowed(host_header: str | None) -> bool:
+    """Whether a request's Host header names the local backend or a configured
+    LAN host — defense-in-depth against DNS rebinding (see the note above).
+
+    A missing/empty Host is not judged (returns True): HTTP/1.1 and browsers
+    always send Host, so its absence means a non-browser client, which carries no
+    ambient browser credentials and is left to the token/loopback auth. A Host
+    that IS present but names anything other than loopback, a private-LAN host, or
+    a configured hostname is rejected. The caller only acts on a present Host."""
+    if not host_header or not host_header.strip():
+        return True
+    hostname = _hostname_of(host_header)
+    if hostname is None:
+        return False  # present but unparseable -> treat as hostile
+    if hostname in _LOOPBACK_HOSTNAMES:
+        return True
+    if hostname in _allowed_hostnames():
+        return True
+    # Private-LAN hosts (any port) via the same regex that gates Origins.
+    return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(f"http://{hostname}"))

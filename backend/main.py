@@ -212,6 +212,14 @@ async def require_auth(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin and not config.origin_allowed(origin):
         raise HTTPException(status_code=403, detail="origin not allowed")
+    # DNS-rebinding defense: browsers omit Origin on same-origin GET/EventSource,
+    # so the Origin check above can't see a rebound page issuing an Origin-less
+    # GET against the loopback-trusted backend. The Host header still carries the
+    # attacker's domain in that case, so reject a Host that names anything but the
+    # expected local/LAN backend (see config.host_allowed).
+    host = request.headers.get("host")
+    if host and not config.host_allowed(host):
+        raise HTTPException(status_code=403, detail="host not allowed")
     token = _token_from(request.headers, request.query_params)
     ok, reason = _access_ok(request.client.host if request.client else None, token)
     if not ok:
@@ -225,6 +233,11 @@ def _ws_access_ok(ws: WebSocket) -> tuple[bool, int]:
     origin = ws.headers.get("origin")
     if origin and not config.origin_allowed(origin):
         return False, 4403  # forbidden origin
+    # DNS-rebinding defense, mirroring require_auth: reject a Host header that
+    # names anything but the expected local/LAN backend (see config.host_allowed).
+    host = ws.headers.get("host")
+    if host and not config.host_allowed(host):
+        return False, 4403  # forbidden host
     token = _token_from(ws.headers, ws.query_params)
     ok, _reason = _access_ok(ws.client.host if ws.client else None, token)
     return (True, 0) if ok else (False, 4401)  # unauthorized
