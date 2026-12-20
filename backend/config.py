@@ -250,6 +250,16 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # In tokenless (default loopback) mode the Origin allowlist is the ONLY thing
+    # separating the real frontend from another web page in the same browser, so
+    # the broad LAN/any-port regex below must NOT apply here: it would otherwise
+    # let any other localhost port or LAN host drive the command-executing backend
+    # (the terminal WS / debug SSE have no other cross-origin gate, since CORS
+    # middleware doesn't cover them). The regex is only a convenience for
+    # token-guarded same-network devices; once VC_AUTH_TOKEN is set it remains the
+    # real boundary. The exact ALLOWED_ORIGINS frontend entries still pass above.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
