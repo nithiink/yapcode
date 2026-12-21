@@ -250,6 +250,15 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # In token-less mode (default `run.sh`) loopback peers are trusted with NO
+    # token, so this Origin allowlist is the ONLY cross-origin boundary between
+    # the real frontend and any other web page in the victim's browser. The broad
+    # LAN/any-port regex below must therefore NOT be honored there: a page on any
+    # other localhost port or RFC1918 LAN host would otherwise be able to drive
+    # the command-executing backend (CSRF -> RCE). The regex is a convenience for
+    # token-guarded network mode only, where the token remains the real boundary.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
