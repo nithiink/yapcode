@@ -68,10 +68,39 @@ export function isCrossSiteRequest(req: NextRequest): boolean {
   return false; // no browser-origin signals -> not a cross-site browser request
 }
 
-// Returns a 403 response if the request is cross-site, else null. Call at the
-// top of every /api/* route handler before doing any work or forwarding.
+// --- DNS-rebinding defense (Host-header allowlist) --------------------------
+//
+// `Sec-Fetch-Site` CANNOT distinguish a DNS-rebinding request: a page served
+// from `http://evil.example:3000` whose A record is then repointed at
+// `127.0.0.1` makes a fetch to `http://evil.example:3000/api/...` that the
+// browser considers *same-origin* (origin = scheme+host+port, independent of
+// the rebound IP), so it stamps `Sec-Fetch-Site: same-origin` and sends no
+// preflight — sailing past isCrossSiteRequest(). The request then hits our
+// loopback-bound server and, in token-less localhost mode, is forwarded to a
+// backend that trusts loopback with no token -> command execution.
+//
+// The one signal that still betrays rebinding is the `Host` header: the browser
+// keeps the page's own hostname there (`evil.example:3000`) even after the IP is
+// rebound. So we allow only loopback / private-LAN hosts (mirroring the backend's
+// trusted-Origin regex), plus an optional explicitly-configured host. A rebinding
+// attacker's public hostname does not match and is rejected; real localhost and
+// LAN/phone access (which use loopback or RFC1918 Host values) is unaffected.
+const _ALLOWED_HOST_RE =
+  /^(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d{1,5})?$/i;
+
+export function isDisallowedHost(req: NextRequest): boolean {
+  const host = req.headers.get("host");
+  if (!host) return true; // a request with no Host is not our legitimate frontend
+  const configured = process.env.ALLOWED_HOST; // optional exact host for custom deploys
+  if (configured && host === configured) return false;
+  return !_ALLOWED_HOST_RE.test(host);
+}
+
+// Returns a 403 response if the request is cross-site OR carries an unexpected
+// Host (DNS rebinding), else null. Call at the top of every /api/* route handler
+// before doing any work or forwarding.
 export function blockCrossSite(req: NextRequest): NextResponse | null {
-  if (isCrossSiteRequest(req)) {
+  if (isCrossSiteRequest(req) || isDisallowedHost(req)) {
     return NextResponse.json(
       { error: "cross-site request blocked" },
       { status: 403 },
