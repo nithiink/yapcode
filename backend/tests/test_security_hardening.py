@@ -98,5 +98,37 @@ class MintHostAllowlist(unittest.TestCase):
                 "https://my-azure.openai.azure.com/openai/v1/realtime/client_secrets")
 
 
+class OriginAllowlistTokenGate(unittest.TestCase):
+    """The permissive LAN/any-port Origin regex must only widen the allowlist in
+    network mode (token set). In tokenless (loopback) mode the Origin check is the
+    only drive-by barrier, so it must be pinned to the exact frontend origins —
+    otherwise any other http://localhost:<port> page could fire side-effecting
+    requests into the loopback-trusted backend."""
+
+    EXACT_FRONTEND = "http://localhost:3000"
+    OTHER_LOCALHOST_PORT = "http://localhost:4173"
+    PUBLIC = "https://evil.example.com"
+
+    def test_tokenless_rejects_other_localhost_port(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            self.assertTrue(config.origin_allowed(self.EXACT_FRONTEND))
+            self.assertFalse(config.origin_allowed(self.OTHER_LOCALHOST_PORT))
+            self.assertFalse(config.origin_allowed(self.PUBLIC))
+
+    def test_network_mode_allows_lan_regex(self):
+        with mock.patch.object(config, "AUTH_TOKEN", "secret-token"):
+            self.assertTrue(config.origin_allowed(self.EXACT_FRONTEND))
+            # regex convenience applies only when the token is the real boundary
+            self.assertTrue(config.origin_allowed(self.OTHER_LOCALHOST_PORT))
+            self.assertTrue(config.origin_allowed("http://192.168.1.50:8000"))
+            self.assertFalse(config.origin_allowed(self.PUBLIC))
+
+    def test_empty_origin_rejected_either_mode(self):
+        for tok in ("", "secret-token"):
+            with mock.patch.object(config, "AUTH_TOKEN", tok):
+                self.assertFalse(config.origin_allowed(None))
+                self.assertFalse(config.origin_allowed(""))
+
+
 if __name__ == "__main__":
     unittest.main()
