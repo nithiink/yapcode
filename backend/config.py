@@ -250,6 +250,16 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # The permissive LAN/any-port regex is a convenience for *network mode*
+    # (token set), where the token — not the Origin — is the real boundary. In
+    # tokenless (loopback) mode the Origin check is the ONLY drive-by barrier, so
+    # the regex must not widen it: it would otherwise trust every other
+    # http://localhost:<port> origin, letting attacker JS co-resident on the dev
+    # machine fire side-effecting requests. The regex adds no legitimate reach in
+    # tokenless mode anyway — LAN origins it allows are already refused by the
+    # loopback-host check — so gate it on a token being configured.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
