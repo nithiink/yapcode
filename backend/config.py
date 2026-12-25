@@ -250,6 +250,16 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # The broad private-LAN/any-port regex is a convenience for legitimate
+    # same-network devices and is honored ONLY once VC_AUTH_TOKEN (the second
+    # factor) is set. In the default loopback-only no-token mode it would
+    # otherwise be the SOLE cross-origin boundary — letting a page on any other
+    # localhost port or RFC1918 host drive the command-executing backend
+    # cross-origin (CSRF/drive-by). Fail closed to the exact ALLOWED_ORIGINS
+    # list there; the legitimate loopback frontend (http://localhost:3000, …)
+    # is already an exact entry, so this doesn't affect normal use.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
