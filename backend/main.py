@@ -161,7 +161,11 @@ app = FastAPI(title="Yapcode", lifespan=lifespan,
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.ALLOWED_ORIGINS,
-    allow_origin_regex=config.ALLOWED_ORIGIN_REGEX,
+    # The broad private-LAN/any-port regex is applied ONLY when a token is also
+    # required. In the default loopback-only no-token mode, restrict CORS to the
+    # exact frontend origins so a cross-origin localhost/LAN page can neither
+    # drive nor read the backend without the token. Mirrors config.origin_allowed().
+    allow_origin_regex=(config.ALLOWED_ORIGIN_REGEX if config.AUTH_TOKEN else None),
     allow_methods=["*"],
     allow_headers=["*"],
 )
