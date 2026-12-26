@@ -80,6 +80,44 @@ class ReadTimelineHandleGuard(unittest.TestCase):
             find.assert_not_called()
 
 
+class HostHeaderRebindingGuard(unittest.TestCase):
+    """DNS-rebinding defense: in tokenless (loopback) mode the Host header must
+    also be a loopback name, not just the TCP peer. See issue #213."""
+
+    def test_hostname_only_strips_port_and_brackets(self):
+        self.assertEqual(main._hostname_only("localhost:8000"), "localhost")
+        self.assertEqual(main._hostname_only("127.0.0.1:8000"), "127.0.0.1")
+        self.assertEqual(main._hostname_only("[::1]:8000"), "::1")
+        self.assertEqual(main._hostname_only("EVIL.COM:8000"), "evil.com")
+        self.assertEqual(main._hostname_only(None), "")
+
+    def test_loopback_peer_with_loopback_host_allowed(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            for host in ("localhost:8000", "127.0.0.1:8000", "[::1]:8000", "localhost"):
+                ok, _ = main._access_ok("127.0.0.1", None, host)
+                self.assertTrue(ok, host)
+
+    def test_loopback_peer_with_rebound_host_rejected(self):
+        # The rebinding case: real TCP peer is 127.0.0.1 but the browser used a
+        # non-loopback Host, and no Origin is present on a same-origin GET.
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            ok, _ = main._access_ok("127.0.0.1", None, "evil.com:8000")
+            self.assertFalse(ok)
+
+    def test_loopback_peer_with_missing_host_rejected(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            ok, _ = main._access_ok("127.0.0.1", None, None)
+            self.assertFalse(ok)
+
+    def test_token_mode_ignores_host(self):
+        # When a token is configured it is the boundary; LAN hosts must still work.
+        with mock.patch.object(config, "AUTH_TOKEN", "s3cret"):
+            ok, _ = main._access_ok("192.168.1.9", "s3cret", "192.168.1.9:8000")
+            self.assertTrue(ok)
+            bad, _ = main._access_ok("192.168.1.9", "wrong", "192.168.1.9:8000")
+            self.assertFalse(bad)
+
+
 class MintHostAllowlist(unittest.TestCase):
     def test_openai_host_allowed(self):
         main._assert_allowed_mint_host("https://api.openai.com/v1/realtime/client_secrets")

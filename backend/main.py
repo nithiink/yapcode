@@ -183,20 +183,42 @@ def _token_from(headers, query) -> str | None:
     return query.get("token")
 
 
-def _access_ok(client_host: str | None, token: str | None) -> tuple[bool, str]:
+def _hostname_only(host_header: str | None) -> str:
+    """Hostname portion of a Host header, with any port and IPv6 brackets removed
+    (e.g. 'localhost:8000' -> 'localhost', '[::1]:8000' -> '::1')."""
+    h = (host_header or "").strip().lower()
+    if not h:
+        return ""
+    if h.startswith("["):  # bracketed IPv6 literal, e.g. [::1]:8000
+        end = h.find("]")
+        return h[1:end] if end != -1 else h.strip("[]")
+    # host:port -> host (a bare, unbracketed IPv6 address never appears in a Host
+    # header, so a single colon is always a port separator).
+    if h.count(":") == 1:
+        h = h.split(":", 1)[0]
+    return h
+
+
+def _access_ok(client_host: str | None, token: str | None,
+               host_header: str | None = None) -> tuple[bool, str]:
     """Core access decision shared by HTTP and WebSocket paths.
 
     - If VC_AUTH_TOKEN is configured: a matching token is required from everyone
       (including loopback — so the same-origin Next proxy can't launder a remote
       request into a trusted localhost call).
-    - Otherwise: only loopback clients are allowed; remote callers are refused
-      until a token is set.
+    - Otherwise: only loopback clients are allowed, and the request's Host header
+      must ALSO be a loopback name. Requiring the loopback TCP peer alone is not
+      enough: a DNS-rebinding page (real peer 127.0.0.1, Host 'evil.com:8000')
+      sends no Origin on a same-origin GET, so the Origin allowlist in
+      require_auth is skipped and it would otherwise read loopback-trusted
+      endpoints (e.g. /debug/stream, /debug/recent). Remote callers are refused
+      until a token is set. See issue #213.
     """
     if config.AUTH_TOKEN:
         if config.token_matches(token):
             return True, ""
         return False, "missing or invalid auth token"
-    if client_host in _LOOPBACK_HOSTS:
+    if client_host in _LOOPBACK_HOSTS and _hostname_only(host_header) in _LOOPBACK_HOSTS:
         return True, ""
     return False, "remote access requires VC_AUTH_TOKEN to be set on the server"
 
@@ -213,7 +235,8 @@ async def require_auth(request: Request) -> None:
     if origin and not config.origin_allowed(origin):
         raise HTTPException(status_code=403, detail="origin not allowed")
     token = _token_from(request.headers, request.query_params)
-    ok, reason = _access_ok(request.client.host if request.client else None, token)
+    ok, reason = _access_ok(request.client.host if request.client else None, token,
+                            request.headers.get("host"))
     if not ok:
         raise HTTPException(status_code=401 if config.AUTH_TOKEN else 403, detail=reason)
 
@@ -226,7 +249,8 @@ def _ws_access_ok(ws: WebSocket) -> tuple[bool, int]:
     if origin and not config.origin_allowed(origin):
         return False, 4403  # forbidden origin
     token = _token_from(ws.headers, ws.query_params)
-    ok, _reason = _access_ok(ws.client.host if ws.client else None, token)
+    ok, _reason = _access_ok(ws.client.host if ws.client else None, token,
+                             ws.headers.get("host"))
     return (True, 0) if ok else (False, 4401)  # unauthorized
 
 
