@@ -201,7 +201,7 @@ This is the primary path — `git clone`, then `./bin/yapcode up`. The commands 
 [quickstart](#quickstart); the details unique to a clone:
 
 - On first `up` the launcher **bootstraps dependencies**: if `backend/.venv` is missing it picks
-  a Python 3.12+ interpreter and `pip install`s `backend/requirements.txt`; if
+  a Python 3.12+ interpreter and `pip install`s the hash-pinned `backend/requirements.lock`; if
   `frontend/node_modules` is missing it runs `npm ci`. (It does **not** install `tmux`, Python,
   or Node — those are prerequisites; use [Homebrew](#install-with-homebrew) if you'd rather not
   install them yourself.)
@@ -218,7 +218,7 @@ Use this if you want full control of each piece (and for contributing — see
 # Backend
 cd backend
 python3 -m venv .venv                       # MUST be Python 3.12+ (see Troubleshooting)
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install --require-hashes -r requirements.lock
 cp .env.example .env                         # then edit: at minimum a voice provider key
                                              #   and ALLOWED_PROJECT_ROOTS
 
