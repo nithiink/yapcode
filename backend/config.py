@@ -250,6 +250,16 @@ def origin_allowed(origin: str | None) -> bool:
         return False
     if origin in ALLOWED_ORIGINS:
         return True
+    # The broad private-LAN / any-port regex is a convenience for legitimate
+    # same-network devices in NETWORK mode, where VC_AUTH_TOKEN is the real
+    # security boundary. In the default TOKENLESS (loopback-only) mode this regex
+    # would be the ONLY cross-origin barrier, and it trusts every localhost port
+    # and every RFC1918 address — so a page on any other localhost port, or any
+    # host on the user's LAN, could drive the command-executing backend and read
+    # its responses. Refuse the regex entirely when no token is configured; only
+    # the exact ALLOWED_ORIGINS (the real frontend ports) are trusted there.
+    if not AUTH_TOKEN:
+        return False
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
