@@ -528,7 +528,24 @@ async def session_terminal(ws: WebSocket, handle: str) -> None:
         if not data:
             loop.remove_reader(fd)
             return
-        asyncio.create_task(ws.send_bytes(data))
+        # Backpressure: stop reading the PTY until this chunk has been sent, then
+        # re-arm the reader. Without this, each chunk was dispatched as its own
+        # fire-and-forget task; a slow WebSocket consumer (or a pane emitting a
+        # high-volume stream like `yes`) let those tasks — each pinning a 64 KiB
+        # buffer — pile up without bound and exhaust the backend's memory.
+        loop.remove_reader(fd)
+
+        async def _send_and_rearm() -> None:
+            try:
+                await ws.send_bytes(data)
+            except Exception:
+                return  # socket gone; the main receive loop handles teardown
+            try:
+                loop.add_reader(fd, on_readable)
+            except (OSError, ValueError):
+                pass  # fd already closed during teardown — nothing to re-arm
+
+        asyncio.create_task(_send_and_rearm())
 
     loop.add_reader(fd, on_readable)
     try:
@@ -559,6 +576,16 @@ async def session_terminal(ws: WebSocket, handle: str) -> None:
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
+            pass
+        # Reap the child so it doesn't linger as a zombie. uvicorn's default
+        # asyncio child watcher only reaps subprocesses it spawned itself, not a
+        # raw pty.fork() child, so without this each terminal open/close leaked a
+        # defunct process and eventually exhausted the PID table / RLIMIT_NPROC.
+        # The child is a `tmux attach` client that exits promptly on SIGTERM, so
+        # the wait does not block meaningfully.
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
             pass
 
 
