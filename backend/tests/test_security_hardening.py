@@ -80,6 +80,39 @@ class ReadTimelineHandleGuard(unittest.TestCase):
             find.assert_not_called()
 
 
+class OriginAllowlistLoopbackMode(unittest.TestCase):
+    """The permissive private-LAN origin regex must only apply when VC_AUTH_TOKEN
+    is set (network mode). In loopback/tokenless mode it would be the entire
+    cross-origin gate while matching every RFC1918 origin, letting a LAN-hosted
+    page CSRF the command-executing backend via a loopback-trusted browser."""
+
+    LAN_ORIGINS = [
+        "http://192.168.1.50",
+        "http://10.0.0.5:9999",
+        "http://172.16.3.4",
+    ]
+
+    def test_lan_origin_rejected_in_loopback_mode(self):
+        with mock.patch.object(config, "AUTH_TOKEN", ""):
+            for origin in self.LAN_ORIGINS:
+                self.assertFalse(config.origin_allowed(origin), origin)
+
+    def test_lan_origin_allowed_in_network_mode(self):
+        with mock.patch.object(config, "AUTH_TOKEN", "a-secret-token"):
+            for origin in self.LAN_ORIGINS:
+                self.assertTrue(config.origin_allowed(origin), origin)
+
+    def test_exact_localhost_allowed_in_both_modes(self):
+        for token in ("", "a-secret-token"):
+            with mock.patch.object(config, "AUTH_TOKEN", token):
+                self.assertTrue(config.origin_allowed("http://localhost:3000"))
+
+    def test_foreign_origin_rejected_in_both_modes(self):
+        for token in ("", "a-secret-token"):
+            with mock.patch.object(config, "AUTH_TOKEN", token):
+                self.assertFalse(config.origin_allowed("http://evil.example.com"))
+
+
 class MintHostAllowlist(unittest.TestCase):
     def test_openai_host_allowed(self):
         main._assert_allowed_mint_host("https://api.openai.com/v1/realtime/client_secrets")
