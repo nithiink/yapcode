@@ -68,10 +68,52 @@ export function isCrossSiteRequest(req: NextRequest): boolean {
   return false; // no browser-origin signals -> not a cross-site browser request
 }
 
-// Returns a 403 response if the request is cross-site, else null. Call at the
-// top of every /api/* route handler before doing any work or forwarding.
+// --- Host-header allowlist (anti-DNS-rebinding) -----------------------------
+//
+// Sec-Fetch-Site / Origin cannot stop a DNS-rebinding attack: once an attacker
+// rebinds their own hostname to a loopback/LAN address, a fetch from their page
+// (served on e.g. http://evil.com:3000) to http://evil.com:3000/api/... is
+// *genuinely* same-origin from the browser's point of view, so Sec-Fetch-Site
+// is "same-origin" and isCrossSiteRequest() returns false — the request sails
+// through and drives the command-executing backend proxy. The one signal a
+// rebound request cannot fake is the Host header it carries: it is always the
+// attacker's own name (evil.com:3000), never a host this app is actually served
+// on. So we pin the request Host to the set of hosts the app legitimately
+// answers on: loopback + private-LAN ranges (mirrors next.config.mjs
+// allowedDevOrigins and backend/config._DEFAULT_ORIGIN_REGEX). Any extra host
+// (an mDNS name, a reverse-proxy vhost) can be allowed via VC_ALLOWED_HOSTS
+// (comma-separated host[:port] values).
+const PRIVATE_HOST_RE =
+  /^(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
+
+function hostnameOf(host: string): string {
+  // Strip a :port suffix, keeping a bracketed IPv6 literal ("[::1]") intact.
+  const h = host.trim().toLowerCase();
+  if (h.startsWith("[")) {
+    const end = h.indexOf("]");
+    return end === -1 ? h : h.slice(0, end + 1);
+  }
+  const colon = h.lastIndexOf(":");
+  return colon === -1 ? h : h.slice(0, colon);
+}
+
+export function isAllowedHost(req: NextRequest): boolean {
+  const host = req.headers.get("host");
+  if (!host) return false; // HTTP/1.1+ always sends Host; its absence is suspect
+  const normalized = host.trim().toLowerCase();
+  const extra = (process.env.VC_ALLOWED_HOSTS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (extra.includes(normalized)) return true;
+  return PRIVATE_HOST_RE.test(hostnameOf(normalized));
+}
+
+// Returns a 403 response if the request is cross-site OR carries an unexpected
+// Host (DNS-rebinding), else null. Call at the top of every /api/* route
+// handler before doing any work or forwarding.
 export function blockCrossSite(req: NextRequest): NextResponse | null {
-  if (isCrossSiteRequest(req)) {
+  if (isCrossSiteRequest(req) || !isAllowedHost(req)) {
     return NextResponse.json(
       { error: "cross-site request blocked" },
       { status: 403 },

@@ -253,3 +253,43 @@ def origin_allowed(origin: str | None) -> bool:
     # fullmatch (not match) so a trailing newline / extra suffix can't sneak past
     # the `$` anchor.
     return bool(_ORIGIN_RE and _ORIGIN_RE.fullmatch(origin))
+
+
+# Host-header allowlist — the anti-DNS-rebinding control the Origin/CORS checks
+# can't provide. A rebound request is *legitimately* same-origin (and, to the
+# browser-direct WS terminal / SSE paths, may carry no Origin at all), so the
+# only signal that betrays it is the Host header it carries: the attacker's own
+# name, never one this server answers on. Mirrors the Origin allowlist's host
+# set (loopback + private-LAN); extra hosts via VC_ALLOWED_HOSTS. Disable by
+# setting VC_ALLOWED_HOST_REGEX empty (parity with VC_ALLOWED_ORIGIN_REGEX).
+_DEFAULT_HOST_REGEX = (
+    r"^("
+    r"localhost|127\.0\.0\.1|\[::1\]|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|"
+    r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r")(:\d{1,5})?$"
+)
+_host_regex_raw = os.getenv("VC_ALLOWED_HOST_REGEX")
+ALLOWED_HOST_REGEX: str | None = (
+    _DEFAULT_HOST_REGEX if _host_regex_raw is None else (_host_regex_raw.strip() or None)
+)
+_HOST_RE = re.compile(ALLOWED_HOST_REGEX) if ALLOWED_HOST_REGEX else None
+ALLOWED_HOSTS: list[str] = [
+    h.strip().lower() for h in (os.getenv("VC_ALLOWED_HOSTS") or "").split(",") if h.strip()
+]
+
+
+def host_allowed(host: str | None) -> bool:
+    """Whether an HTTP Host header is permitted. Empty Host (non-HTTP/1.1
+    transports / odd clients) is allowed — Host pinning is a browser-rebinding
+    defense, and a missing Host is handled by the token/loopback rule. When the
+    regex is disabled (set empty) every Host passes."""
+    if not host:
+        return True
+    if _HOST_RE is None and not ALLOWED_HOSTS:
+        return True
+    h = host.strip().lower()
+    if h in ALLOWED_HOSTS:
+        return True
+    return bool(_HOST_RE and _HOST_RE.fullmatch(h))
